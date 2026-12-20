@@ -1,0 +1,53 @@
+# The repository holds a README and its own checks, nothing else. Every push and
+# pull request is checked: file list, commit identities, history and content.
+name: repo-guard
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Seuls le README et .github/ sont admis
+        run: |
+          set -euo pipefail
+          bad=$(git ls-files | grep -vE '^(README\.md|\.github/.*)$' || true)
+          if [ -n "$bad" ]; then
+            echo "$bad" | sed 's/^/::error::fichier non admis : /'
+            exit 1
+          fi
+
+      - name: Identités des commits anonymes
+        run: |
+          set -euo pipefail
+          bad=$(git log --format='%ae%n%ce' | sort -u | grep -vE '(@users\.noreply\.github\.com|^noreply@github\.com)$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::$(echo "$bad" | wc -l) adresse(s) e-mail hors noreply dans l'historique"
+            exit 1
+          fi
+
+      - name: Termes, chemins, fichiers et clés
+        env:
+          CONTEXT_TERMS: ${{ secrets.CONTEXT_TERMS }}
+        run: |
+          set -euo pipefail
+          git log --format='%an%n%cn%n%B' > /tmp/history.txt
+          mkdir -p /tmp/history && mv /tmp/history.txt /tmp/history/
+          python3 .github/scripts/scan.py . /tmp/history
+
+      - name: Secrets connus dans tout l'historique (gitleaks)
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 \
+            git /repo --redact --no-banner --exit-code 1

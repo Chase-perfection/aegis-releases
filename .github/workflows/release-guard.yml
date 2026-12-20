@@ -1,0 +1,79 @@
+# Opens every asset of a release and refuses anything confidential.
+# A release that fails goes back to draft at once. Run it by hand on a draft
+# (Actions > release-guard > Run workflow, with the tag) before publishing:
+# GitHub does not start workflows on draft releases by itself.
+name: release-guard
+
+on:
+  release:
+    types: [published, prereleased, edited]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag de la release à contrôler (v1.2.3)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-guard-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fichiers joints autorisés
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json assets --jq '.assets[].name' > names.txt
+          bad=$(grep -vE '^(Aegis-Setup\.exe|AegisAgent\.exe|[A-Za-z0-9._-]+\.(sha256|sig|minisig))$' names.txt || true)
+          if [ -n "$bad" ]; then
+            echo "::error::fichier joint non autorisé : $(echo "$bad" | wc -l) fichier(s), voir la liste des fichiers joints"
+            exit 1
+          fi
+
+      - name: Télécharger et ouvrir les installeurs
+        run: |
+          set -euo pipefail
+          mkdir -p assets extracted
+          gh release download "$TAG" --dir assets
+          gh release view "$TAG" --json name,body --jq '.name + "\n" + .body' > assets/release-notes.txt
+          for f in assets/*; do
+            case "$f" in
+              *.exe|*.zip|*.msi|*.7z)
+                d="extracted/$(basename "$f")"; mkdir -p "$d"
+                7z x -y -bd -o"$d" "$f" > /dev/null 2>&1 || true
+                # One more level for archives packed inside the installer.
+                find "$d" -type f \( -iname '*.zip' -o -iname '*.7z' -o -iname '*.nupkg' \) -print0 |
+                  while IFS= read -r -d '' a; do 7z x -y -bd -o"$a.d" "$a" > /dev/null 2>&1 || true; done
+                ;;
+            esac
+          done
+
+      - name: Termes, chemins, fichiers et clés
+        env:
+          CONTEXT_TERMS: ${{ secrets.CONTEXT_TERMS }}
+        run: python3 .github/scripts/scan.py assets extracted
+
+      - name: Secrets connus (gitleaks)
+        run: |
+          docker run --rm -v "$PWD:/scan" ghcr.io/gitleaks/gitleaks:v8.21.2 \
+            dir /scan/assets /scan/extracted --redact --no-banner --exit-code 1
+
+      - name: Retirer la release en cas d'échec
+        if: failure() && github.event_name == 'release'
+        run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != "true" ]; then
+            gh release edit "$TAG" --draft=true
+            echo "::error::release $TAG repassée en brouillon"
+          fi
