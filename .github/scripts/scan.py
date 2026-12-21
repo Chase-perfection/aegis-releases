@@ -24,7 +24,8 @@ PATH_RULES = [
     ("chemin de profil Windows", re.compile(rb"(?i)[a-z]:\\{1,2}users\\{1,2}([^\\/:*?\"<>|\r\n\x00]{1,40})\\")),
     ("chemin de profil Unix", re.compile(rb"/(?:home|Users)/([A-Za-z0-9._-]{1,40})/")),
 ]
-ONEDRIVE = re.compile(rb"(?i)OneDrive - [^\\/\r\n\x00]{2,60}")
+# `[ ]` is a plain space, written so that this line does not match itself.
+ONEDRIVE = re.compile(rb"(?i)OneDrive[ ]- [^\\/\r\n\x00]{2,60}")
 PRIVATE_KEY = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----")
 
 
@@ -50,9 +51,9 @@ def scan(roots):
         print(f"::error::{rule} : {path}")
 
     for root in roots:
-        for base, _dirs, files in os.walk(root):
-            if os.sep + ".git" in base + os.sep:
-                continue
+        for base, dirs, files in os.walk(root):
+            # Skip a folder named exactly .git; .github, .githooks and the like are scanned.
+            dirs[:] = [d for d in dirs if d != ".git"]
             for name in files:
                 path = os.path.join(base, name)
                 rel = os.path.relpath(path, root)
