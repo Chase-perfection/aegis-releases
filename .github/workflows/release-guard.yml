@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release view "$TAG" --json assets --jq '.assets[].name' > names.txt
-          bad=$(grep -vE '^(Aegis-Setup\.exe|AegisAgent\.exe|[A-Za-z0-9._-]+\.(sha256|sig|minisig))$' names.txt || true)
+          bad=$(grep -vE '^(Aegis-Setup\.exe|AegisAgent\.exe|manifest\.json|[A-Za-z0-9._-]+\.(sha256|sig|minisig))$' names.txt || true)
           if [ -n "$bad" ]; then
             echo "::error::fichier joint non autorisé : $(echo "$bad" | wc -l) fichier(s), voir la liste des fichiers joints"
             exit 1
